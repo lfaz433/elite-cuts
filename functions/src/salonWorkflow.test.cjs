@@ -175,6 +175,27 @@ test('sorts split dates, rejects stale revisions, overlap, nonexistent and ambig
   await assert.rejects(bookings.saveSalonAvailability('owner', { ...context, configuredSlots: [`${date}T09:30`] }, db), { code: 'failed-precondition' });
 });
 
+test('preserves past ranges regardless of persisted field order and rejects new or changed past hours', async () => {
+  const api = workflow();
+  const { state, db } = fixture();
+  const past = { date: '2029-12-31', start: '09:00', end: '12:00' };
+  state.availability[locationId] = {
+    scheduleRevision: 1,
+    scheduleRanges: [{ date: past.date, end: past.end, start: past.start }],
+  };
+
+  for (const ranges of [
+    [past, { ...past, date: '2029-12-30' }, range],
+    [{ ...past, start: '09:15' }, range],
+  ]) {
+    await assert.rejects(api.saveSalonSchedule('owner', { ...save, expectedRevision: 1, ranges }, db, now), { code: 'invalid-argument' });
+  }
+  assert.deepEqual(await api.saveSalonSchedule('owner', {
+    ...save, expectedRevision: 1, ranges: [past, range],
+  }, db, now), { revision: 2 });
+  assert.deepEqual(state.availability[locationId].scheduleRanges, [past, range]);
+});
+
 test('uses one single-capacity lock across public and manual bookings, with safe retries and adjacency', async () => {
   const api = workflow();
   const { state, db } = fixture();

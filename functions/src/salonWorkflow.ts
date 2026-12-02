@@ -7,7 +7,7 @@ import { sanitizePublicProfile } from './publicProfiles';
 import {
   configuredSalonStarts, legacySalonRanges, LEGACY_SALON_DURATION, rangeCandidateStarts,
   releaseSalonInterval, reserveSalonInterval, salonAvailableStarts, salonDuration,
-  salonIntervalCanBeBooked, salonRanges,
+  salonIntervalCanBeBooked, salonRanges, type SalonRange,
 } from './salonAvailability';
 import { readSalonServiceCatalog } from './salonServices';
 
@@ -193,8 +193,9 @@ export async function saveSalonSchedule(callerUid: string | null, value: unknown
     if ((existing?.scheduleRevision ?? 0) !== revision) {
       throw error('aborted', 'Les horaires ont changé. Rechargez-les avant de réessayer.');
     }
-    const preserved = new Set((salonRanges(existing) ?? legacySalonRanges(existing)).map(range => JSON.stringify(range)));
-    if (ranges.some(range => (range.date < today || range.date > lastDay) && !preserved.has(JSON.stringify(range)))) throw invalid();
+    const rangeKey = ({ date, start, end }: SalonRange) => JSON.stringify([date, start, end]);
+    const preserved = new Set((salonRanges(existing) ?? legacySalonRanges(existing)).map(rangeKey));
+    if (ranges.some(range => (range.date < today || range.date > lastDay) && !preserved.has(rangeKey(range)))) throw invalid();
     const nextRevision = revision + 1;
     transaction.set(scope.availabilityRef, {
       ownerType: 'salon', ownerId: scope.locationId, scheduleRevision: nextRevision, scheduleRanges: ranges,
