@@ -342,13 +342,13 @@
   background: var(--gold);
   color: #171715;
 }
-@media (max-width: 350px) {
+@media (max-width: 380px) {
   .salon-panel:has(.salon-calendar) {
-    padding-inline: 2px;
-    margin-inline: -15px;
+    padding-inline: 0;
+    margin-inline: -16px;
   }
   .salon-calendar {
-    max-width: 308px;
+    max-width: 336px;
   }
   .salon-panel:has(.salon-calendar) > :not(fieldset),
   .salon-panel fieldset > :not(.salon-calendar) {

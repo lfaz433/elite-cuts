@@ -132,7 +132,7 @@ test('editor renders a date picker, grouped schedules and safe explicit save', (
     'Pause déjeuner',
     'Horaires prévus',
     'Enregistrer les horaires',
-    'Europe/Paris',
+    'Heure de Paris',
   ])
     assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /<textarea/);

@@ -279,6 +279,8 @@ export default function SalonDesk({
           close={() => setManual(false)}
           submit={async (d, id) => {
             await submit(d, id);
+            setDay(d.date);
+            go('Agenda');
             setNotice(
               'Rendez-vous confirmé pour ' +
                 d.clientName +

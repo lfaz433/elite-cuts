@@ -179,7 +179,7 @@ export default function SalonHours({ work, save, reload, cache }: Props) {
   return (
     <section className="salon-panel">
       <h2>Disponibilités</h2>
-      <p>Heure de Paris (Europe/Paris) · Jusqu’à 62 dates et 200 plages sur les 365 prochains jours.</p>
+      <p>Choisissez vos jours, puis indiquez les heures d’ouverture et de fermeture. Heure de Paris.</p>
       {work.legacyAvailability && (
         <p>
           Vérifiez les horaires repris de votre ancien planning, puis enregistrez-les pour ajouter des
