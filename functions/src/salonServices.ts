@@ -29,6 +29,15 @@ function services(value: unknown): SalonService[] {
   });
 }
 
+export function readSalonServiceCatalog(location: RecordValue | undefined): SalonService[] {
+  const draft = location?.serviceCatalogDraft as RecordValue | undefined;
+  try {
+    return services(draft?.services);
+  } catch {
+    return [];
+  }
+}
+
 export async function saveSalonServiceCatalog(callerUid: string | null, value: unknown, firestore = admin.firestore()) {
   if (!callerUid) throw new functions.https.HttpsError('unauthenticated', 'Connectez-vous pour enregistrer.');
   const input = record(value);
