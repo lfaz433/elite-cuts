@@ -1,11 +1,12 @@
 import type { FreelancerProfileInput } from '../../lib/marketplace/freelancer';
 import type { SocialPlatform } from '../../lib/marketplace/identity';
-import type { IdentityErrors } from './workspace/freelancerWorkspacePresentation';
+import { invalidFieldClass, profileFieldProps, type ProfileErrors } from './workspace/freelancerProfileValidation';
+import ProfileFieldError from './workspace/ProfileFieldError';
 
 interface Props {
   value: FreelancerProfileInput;
   onChange: (value: FreelancerProfileInput) => void;
-  errors?: IdentityErrors;
+  errors?: ProfileErrors;
 }
 
 function list(value: string): string[] {
@@ -16,8 +17,8 @@ export default function ProfileSettings({ value, onChange, errors = {} }: Props)
   const update = <K extends keyof FreelancerProfileInput>(key: K, next: FreelancerProfileInput[K]) => (
     onChange({ ...value, [key]: next })
   );
-  const field = 'mt-2 w-full rounded-xl border border-white/10 bg-black px-3 py-3 text-sm text-white outline-none focus:border-[#D4AF37]';
-  const identityField = (name: 'publicSlug' | 'profileImageUrl' | SocialPlatform, label: string, current: string, change: (next: string) => void, placeholder: string, type = 'text') => <label key={name} className="text-xs font-bold uppercase tracking-wider text-white/50">{label}<input id={`freelancer-${name}`} name={name} className={field} type={type} value={current} placeholder={placeholder} aria-invalid={Boolean(errors[name])} aria-describedby={errors[name] ? `freelancer-${name}-error` : undefined} onChange={event => change(event.currentTarget.value)} />{errors[name] && <span id={`freelancer-${name}-error`} role="alert" className="mt-2 block text-xs font-normal normal-case tracking-normal text-red-300">{errors[name]}</span>}</label>;
+  const field = 'mt-2 w-full rounded-xl border border-white/10 bg-black px-3 py-3 text-sm text-white outline-none focus:border-[#D4AF37]' + invalidFieldClass;
+  const identityField = (name: 'publicSlug' | 'profileImageUrl' | SocialPlatform, label: string, current: string, change: (next: string) => void, placeholder: string, type = 'text') => <label key={name} className="text-xs font-bold uppercase tracking-wider text-white/50">{label}<input {...profileFieldProps(errors, name)} name={name} className={field} type={type} value={current} placeholder={placeholder} onChange={event => change(event.currentTarget.value)} /><ProfileFieldError errors={errors} field={name} /></label>;
   const updateIdentity = (key: 'publicSlug' | 'profileImageUrl', next: string) => {
     const identity = { ...value.identity, [key]: next };
     if (key === 'profileImageUrl' && !next) delete identity.profileImageUrl;
@@ -30,11 +31,11 @@ export default function ProfileSettings({ value, onChange, errors = {} }: Props)
         <label className="flex items-center gap-2 text-sm font-bold"><input type="checkbox" checked={value.visible} onChange={event => update('visible', event.currentTarget.checked)} /> Visible</label>
       </div>
       <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        <label className="text-xs font-bold uppercase tracking-wider text-white/45">Nom affiché<input required className={field} value={value.displayName} maxLength={120} onChange={event => update('displayName', event.currentTarget.value)} /></label>
-        <label className="text-xs font-bold uppercase tracking-wider text-white/45">Ville<select className={field} value={value.cityId} onChange={event => update('cityId', event.currentTarget.value as FreelancerProfileInput['cityId'])}><option value="fr-paris">Paris</option><option value="fr-grenoble">Grenoble</option><option value="fr-mulhouse">Mulhouse</option></select></label>
-        <label className="text-xs font-bold uppercase tracking-wider text-white/45 sm:col-span-2">Bio<textarea className={field} rows={4} maxLength={1000} value={value.bio} onChange={event => update('bio', event.currentTarget.value)} /></label>
-        <label className="text-xs font-bold uppercase tracking-wider text-white/45 sm:col-span-2">Résumé des services<textarea className={field} rows={3} maxLength={500} value={value.serviceSummary} onChange={event => update('serviceSummary', event.currentTarget.value)} placeholder="Ex. Coupes modernes, barbe et finitions soignées." /></label>
-        <label className="text-xs font-bold uppercase tracking-wider text-white/45">Langues (séparées par des virgules)<input className={field} value={value.languages.join(', ')} onChange={event => update('languages', list(event.currentTarget.value))} /></label>
+        <label className="text-xs font-bold uppercase tracking-wider text-white/45">Nom affiché<input {...profileFieldProps(errors, 'displayName')} required className={field} value={value.displayName} maxLength={120} onChange={event => update('displayName', event.currentTarget.value)} /><ProfileFieldError errors={errors} field="displayName" /></label>
+        <label className="text-xs font-bold uppercase tracking-wider text-white/45">Ville<select {...profileFieldProps(errors, 'cityId')} className={field} value={value.cityId} onChange={event => update('cityId', event.currentTarget.value as FreelancerProfileInput['cityId'])}><option value="fr-paris">Paris</option><option value="fr-grenoble">Grenoble</option><option value="fr-mulhouse">Mulhouse</option></select><ProfileFieldError errors={errors} field="cityId" /></label>
+        <label className="text-xs font-bold uppercase tracking-wider text-white/45 sm:col-span-2">Bio<textarea {...profileFieldProps(errors, 'bio')} className={field} rows={4} maxLength={1000} value={value.bio} onChange={event => update('bio', event.currentTarget.value)} /><ProfileFieldError errors={errors} field="bio" /></label>
+        <label className="text-xs font-bold uppercase tracking-wider text-white/45 sm:col-span-2">Résumé des services<textarea {...profileFieldProps(errors, 'serviceSummary')} className={field} rows={3} maxLength={500} value={value.serviceSummary} onChange={event => update('serviceSummary', event.currentTarget.value)} placeholder="Ex. Coupes modernes, barbe et finitions soignées." /><ProfileFieldError errors={errors} field="serviceSummary" /></label>
+        <label className="text-xs font-bold uppercase tracking-wider text-white/45">Langues (séparées par des virgules)<input {...profileFieldProps(errors, 'languages')} className={field} value={value.languages.join(', ')} onChange={event => update('languages', list(event.currentTarget.value))} /><ProfileFieldError errors={errors} field="languages" /></label>
         {identityField('publicSlug', 'Identifiant du lien public', value.identity.publicSlug, next => updateIdentity('publicSlug', next), 'amine-fade')}
         {identityField('profileImageUrl', 'Photo de profil (HTTPS)', value.identity.profileImageUrl || '', next => updateIdentity('profileImageUrl', next), 'https://…', 'url')}
       </div>
