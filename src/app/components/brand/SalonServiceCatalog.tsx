@@ -11,7 +11,7 @@ const saveCatalog = httpsCallable<
 >(functions, 'saveSalonServiceCatalog');
 const inputClass = 'mt-2 w-full min-w-0 rounded-xl border border-white/15 bg-[#090909] px-3 py-3 text-base text-white outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20';
 
-export default function SalonServiceCatalog({ locationId }: { locationId: string }) {
+export default function SalonServiceCatalog({ locationId, onSaved }: { locationId: string; onSaved?: () => void }) {
   const [rows, setRows] = useState<ServiceDraftRow[]>([]);
   const [revision, setRevision] = useState(0);
   const [savedRows, setSavedRows] = useState('[]');
@@ -50,7 +50,7 @@ export default function SalonServiceCatalog({ locationId }: { locationId: string
     try {
       const result = await saveCatalog({ locationId, expectedRevision: revision, services });
       const catalog = parseSalonCatalog(result.data);
-      setRows(catalog.rows); setRevision(catalog.revision); setSavedRows(JSON.stringify(catalog.rows)); setSaved(true);
+      setRows(catalog.rows); setRevision(catalog.revision); setSavedRows(JSON.stringify(catalog.rows)); setSaved(true); onSaved?.();
     } catch (reason) {
       const code = (reason as { code?: string }).code;
       setError(code === 'functions/aborted' ? 'Les prestations ont été modifiées ailleurs. Rechargez les valeurs enregistrées avant de réessayer.'
