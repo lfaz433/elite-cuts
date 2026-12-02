@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
   ArrowRight,
@@ -56,17 +56,30 @@ export default function SalonDesk({
     : requested === 'Plus' || (bookings && (requested === 'Agenda' || requested === 'Clients'))
       ? requested
       : 'Accueil';
-  const { work, error, load, save, submit, decide } = useSalonWorkspace(location.id, bookings);
+  const { work, error, load, save, submit, decide: updateBooking } = useSalonWorkspace(location.id, bookings);
   const [manual, setManual] = useState(false),
     [day, setDay] = useState(parisDate()),
     [notice, setNotice] = useState('');
   const hours = active === 'Agenda' && params.get('horaires') === '1';
+  useEffect(() => {
+    const clear = () => setNotice('');
+    window.addEventListener('popstate', clear);
+    return () => window.removeEventListener('popstate', clear);
+  }, []);
+  const decide: typeof updateBooking = (booking, decision) => {
+    setNotice('');
+    return updateBooking(booking, decision);
+  };
   const go = (section: Section, destination?: string) => {
+    setNotice('');
     const q = new URLSearchParams({ vue: section });
     if (destination) q.set('page', destination);
     navigate(base + '?' + q.toString());
   };
-  const editHours = () => navigate(base + '?vue=Agenda&horaires=1');
+  const editHours = () => {
+    setNotice('');
+    navigate(base + '?vue=Agenda&horaires=1');
+  };
   const menu = [
     { label: 'Parcours de configuration', icon: Settings2, visible: true },
     { label: 'Prestations', icon: Scissors, visible: !!services },
@@ -166,7 +179,10 @@ export default function SalonDesk({
                   type="date"
                   value={day}
                   onChange={(e) => {
-                    if (e.target.value) setDay(e.target.value);
+                    if (e.target.value) {
+                      setNotice('');
+                      setDay(e.target.value);
+                    }
                   }}
                 />
               </label>
