@@ -9,6 +9,9 @@ import {
   parisDate,
   parisTime,
   retryIdentity,
+  sameBooking,
+  uncertainBookingError,
+  type BookingPayload,
   validStarts,
   workflowError,
   type BookingDraft,
@@ -228,7 +231,7 @@ export function Clients({ work }: { work: SalonWorkspace }) {
 type ManualProps = {
   work: SalonWorkspace;
   date: string;
-  submit: (draft: BookingDraft, id: string) => Promise<void>;
+  submit: (draft: BookingPayload, id: string) => Promise<void>;
   close: () => void;
 };
 export function ManualForm({ work, date, submit, close }: ManualProps) {
@@ -245,10 +248,11 @@ export function ManualForm({ work, date, submit, close }: ManualProps) {
   const identity = useRef<ReturnType<typeof retryIdentity> | null>(null);
   const service = work.services.find((s) => s.id === draft.serviceId);
   const starts = validStarts(work, draft.date, service?.durationMinutes ?? 0);
-  const replay = !!identity.current && identity.current.fingerprint === JSON.stringify(draft);
+  const replay = sameBooking(identity.current, draft);
   function patch(p: Partial<BookingDraft>) {
-    identity.current = null;
-    setDraft((prev) => ({ ...prev, ...p }));
+    const next = { ...draft, ...p };
+    if (!sameBooking(identity.current, next)) identity.current = null;
+    setDraft(next);
     setError('');
   }
   return (
@@ -261,15 +265,22 @@ export function ManualForm({ work, date, submit, close }: ManualProps) {
         setError('');
         identity.current = retryIdentity(identity.current, draft);
         try {
-          await submit(draft, identity.current.id);
+          await submit(identity.current.payload, identity.current.id);
           close();
         } catch (reason) {
+          if (!uncertainBookingError(reason)) identity.current = null;
           setError(workflowError(reason));
         } finally {
           setBusy(false);
         }
       }}
     >
+      {replay && (
+        <p role="status">
+          Confirmation en attente pour {draft.clientName.trim()} le {frenchDate(draft.date)} à {draft.time}.
+          Réessayez pour vérifier ce même rendez-vous.
+        </p>
+      )}
       <fieldset disabled={busy}>
         <label>
           Nom du client
@@ -297,7 +308,12 @@ export function ManualForm({ work, date, submit, close }: ManualProps) {
             value={draft.serviceId}
             onChange={(e) => patch({ serviceId: e.target.value, time: '' })}
           >
-            {!service && <option value="">Aucune prestation</option>}
+            {!service &&
+              (replay ? (
+                <option value={draft.serviceId}>Prestation de la demande initiale</option>
+              ) : (
+                <option value="">Aucune prestation</option>
+              ))}
             {work.services.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.label} · {money(s.priceMinor)} · {s.durationMinutes} min
@@ -355,9 +371,10 @@ export function ManualForm({ work, date, submit, close }: ManualProps) {
       {error && <p role="alert">{error}</p>}
       <button
         className="salon-primary"
+        formNoValidate={replay}
         disabled={busy || !draft.clientName.trim() || (!replay && !starts.includes(draft.time))}
       >
-        {busy ? 'Enregistrement…' : 'Confirmer le rendez-vous'}
+        {busy ? 'Enregistrement…' : replay ? 'Réessayer la confirmation' : 'Confirmer le rendez-vous'}
       </button>
     </form>
   );
@@ -371,7 +388,7 @@ export function ManualDialog(props: ManualProps) {
         if (!v && !busy) props.close();
       }}
     >
-      <DialogContent className="salon-dialog">
+      <DialogContent className="salon-dialog" closeLabel="Fermer">
         <DialogTitle>Ajouter un rendez-vous</DialogTitle>
         <DialogDescription>Rendez-vous au salon · Heure de Paris (Europe/Paris)</DialogDescription>
         <ManualForm

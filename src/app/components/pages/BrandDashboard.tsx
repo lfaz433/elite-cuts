@@ -19,6 +19,7 @@ import {
 } from '../../lib/marketplace/access';
 import LocationForm from '../brand/LocationForm';
 import SalonDesk from '../brand/SalonDesk';
+import type { HoursCache } from '../brand/SalonHours';
 import '../brand/salonDesk.css';
 import MembershipPermissionManager, { type PermissionMember } from '../brand/MembershipPermissionManager';
 import PermissionEditor from '../brand/PermissionEditor';
@@ -81,6 +82,7 @@ function permissionMemberRecord(id: string, data: Record<string, unknown>): Perm
 export default function BrandDashboard() {
   const { user, logout, refreshSession } = useAuth();
   const { brandId, locationId, selectLocation } = useWorkspace();
+  const hoursCache = useMemo<HoursCache>(() => new Map(), [brandId, user?.id]);
   const navigate = useNavigate();
   const route = useLocation();
   const [locations, setLocations] = useState<SalonLocation[]>([]);
@@ -308,6 +310,7 @@ export default function BrandDashboard() {
           />
         ) : selectedLocation ? (
           <SalonDesk
+            hoursCache={hoursCache}
             key={selectedLocation.id + String(isPrincipal || permissionValue.manageBookings)}
             location={selectedLocation}
             bookings={isPrincipal || permissionValue.manageBookings}

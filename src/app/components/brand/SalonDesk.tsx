@@ -14,12 +14,14 @@ import {
 import type { SalonLocation } from '../../lib/marketplace/types';
 import { frenchDate, money, parisDate } from '../../lib/marketplace/salonWorkspace';
 import { Appointments, Clients, DailyHome, ManualDialog, SalonNav, type Section } from './SalonDailyViews';
-import SalonHours from './SalonHours';
+import SalonHours, { type HoursCache } from './SalonHours';
+import { SalonSetup } from './SalonSetup';
 import SalonServiceCatalog from './SalonServiceCatalog';
 import { useSalonWorkspace } from './useSalonWorkspace';
 
 type Props = {
   location: SalonLocation;
+  hoursCache: HoursCache;
   bookings: boolean;
   services: boolean;
   team: ReactNode;
@@ -30,6 +32,7 @@ type Props = {
 };
 export default function SalonDesk({
   location,
+  hoursCache,
   bookings,
   services,
   team,
@@ -65,6 +68,7 @@ export default function SalonDesk({
   };
   const editHours = () => navigate(base + '?vue=Agenda&horaires=1');
   const menu = [
+    { label: 'Parcours de configuration', icon: Settings2, visible: true },
     { label: 'Prestations', icon: Scissors, visible: !!services },
     { label: 'Équipe et accès', icon: Users, visible: true },
     { label: 'Page du salon', icon: Store, visible: true },
@@ -153,7 +157,7 @@ export default function SalonDesk({
             </button>
           </div>
           {hours ? (
-            <SalonHours work={work} save={save} reload={load} />
+            <SalonHours cache={hoursCache} work={work} save={save} reload={load} />
           ) : (
             <section className="salon-panel">
               <label>
@@ -205,6 +209,15 @@ export default function SalonDesk({
                   </button>
                 ))}
             </section>
+          )}
+          {page === 'Parcours de configuration' && (
+            <SalonSetup
+              location={location}
+              work={work}
+              services={services}
+              bookings={bookings}
+              open={(dest) => (dest === 'Disponibilités' ? editHours() : go('Plus', dest))}
+            />
           )}
           {page === 'Prestations' &&
             (services ? (

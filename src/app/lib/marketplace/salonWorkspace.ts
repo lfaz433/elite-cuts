@@ -107,9 +107,38 @@ export function clientDirectory(bookings: SalonAppointment[], now = new Date()) 
   }
   return [...clients.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 }
-export function retryIdentity(previous: { fingerprint: string; id: string } | null, draft: BookingDraft) {
-  const fingerprint = JSON.stringify(draft);
-  return previous?.fingerprint === fingerprint ? previous : { fingerprint, id: crypto.randomUUID() };
+export function normalizedBooking(draft: BookingDraft) {
+  return {
+    clientName: draft.clientName.trim(),
+    ...(draft.clientPhone.trim() ? { clientPhone: draft.clientPhone.trim() } : {}),
+    serviceId: draft.serviceId,
+    date: draft.date,
+    time: draft.time,
+    ...(draft.assignedStaffId ? { assignedStaffId: draft.assignedStaffId } : {}),
+  };
+}
+export type BookingPayload = ReturnType<typeof normalizedBooking>;
+type Attempt = { fingerprint: string; id: string; payload: BookingPayload };
+export function sameBooking(previous: Attempt | null, draft: BookingDraft) {
+  return !!previous && previous.fingerprint === JSON.stringify(normalizedBooking(draft));
+}
+export function retryIdentity(previous: Attempt | null, draft: BookingDraft): Attempt {
+  if (previous && sameBooking(previous, draft)) return previous;
+  const payload = normalizedBooking(draft);
+  return { payload, fingerprint: JSON.stringify(payload), id: crypto.randomUUID() };
+}
+export function uncertainBookingError(reason: unknown) {
+  const code = (reason as { code?: string })?.code;
+  return (
+    !code ||
+    [
+      'functions/internal',
+      'functions/unavailable',
+      'functions/deadline-exceeded',
+      'functions/unknown',
+      'functions/cancelled',
+    ].includes(code)
+  );
 }
 export function workflowError(reason: unknown) {
   const e = reason as { code?: string; message?: string };

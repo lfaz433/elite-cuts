@@ -8,12 +8,15 @@ import {
   groupHours,
   parisDate,
   retryIdentity,
+  sameBooking,
+  uncertainBookingError,
   validStarts,
   type SalonWorkspace,
   type SalonAppointment,
 } from '../../lib/marketplace/salonWorkspace';
 import { DailyHome, ManualForm, SalonNav } from './SalonDailyViews';
-import SalonHours from './SalonHours';
+import SalonHours, { type HoursCache } from './SalonHours';
+import { SalonSetup } from './SalonSetup';
 
 const date = '2027-06-02',
   today = new Date('2027-06-01T22:01:00Z');
@@ -133,4 +136,77 @@ test('editor renders a date picker, grouped schedules and safe explicit save', (
   ])
     assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /<textarea/);
+});
+
+test('unchanged normalized retry uses original payload after service removal and Paris midnight', () => {
+  const draft = {
+    clientName: '  Lou ',
+    clientPhone: ' ',
+    assignedStaffId: '',
+    serviceId: 's',
+    date,
+    time: '10:00',
+  };
+  const original = retryIdentity(null, draft);
+  assert.deepEqual(original.payload, { clientName: 'Lou', serviceId: 's', date, time: '10:00' });
+  const changedWorkspace = { ...work, services: [], ranges: [] };
+  assert.deepEqual(validStarts(changedWorkspace, date, 0, new Date('2027-06-04')), []);
+  assert.equal(sameBooking(original, { ...draft, clientName: 'Lou', clientPhone: '' }), true);
+  assert.equal(retryIdentity(original, { ...draft, clientName: 'Lou' }), original);
+  assert.equal(sameBooking(original, { ...draft, assignedStaffId: 'new' }), false);
+  assert.equal(uncertainBookingError({ code: 'functions/unavailable' }), true);
+  assert.equal(uncertainBookingError({ code: 'functions/failed-precondition' }), false);
+});
+test('returning to a draft restores unapplied fields and prevents a partially saved schedule', () => {
+  const cache: HoursCache = new Map([
+    [
+      work.locationId,
+      {
+        base: { revision: 2, ranges: work.ranges },
+        ranges: [...work.ranges, { date: '2027-06-03', start: '08:00', end: '16:00' }],
+        dates: [date],
+        month: date,
+        start: '08:45',
+        end: '17:45',
+        pause: true,
+        pauseStart: '12:10',
+        pauseEnd: '13:15',
+        fieldsChanged: true,
+      },
+    ],
+  ]);
+  const html = renderToStaticMarkup(
+    <SalonHours work={work} cache={cache} reload={async () => work} save={async () => 3} />,
+  );
+  assert.match(html, /value="08:45"/);
+  assert.match(html, /value="12:10"/);
+  assert.match(html, /Appliquez les horaires ou fermez les dates sélectionnées/);
+  assert.match(html, /<button[^>]*disabled[^>]*>Enregistrer les horaires/);
+  assert.doesNotMatch(html, /Horaires enregistrés · Version/);
+});
+test('setup sequence reflects private publication and gates restricted steps', () => {
+  const html = renderToStaticMarkup(
+    <SalonSetup
+      location={{ id: 's', brandId: 'b', name: 'Salon', city: 'Paris', countryCode: 'FR' }}
+      work={work}
+      services={false}
+      bookings={true}
+      open={() => {}}
+    />,
+  );
+  let previous = -1;
+  for (const step of [
+    'Informations du salon',
+    'Prestations',
+    'Disponibilités',
+    'Équipe (facultatif)',
+    'Aperçu et publication',
+  ]) {
+    const index = html.indexOf(step);
+    assert.ok(index > previous);
+    previous = index;
+  }
+  assert.match(html, /Accès réservé/);
+  assert.match(html, /Page privée/);
+  assert.doesNotMatch(html, /href=/);
 });

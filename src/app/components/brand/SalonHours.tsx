@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fr } from 'date-fns/locale';
 import { Calendar } from '../ui/calendar';
 import {
@@ -13,21 +13,40 @@ import {
   type SalonWorkspace,
 } from '../../lib/marketplace/salonWorkspace';
 
+export type HoursDraft = {
+  base: { revision: number; ranges: Hours[] };
+  ranges: Hours[];
+  dates: string[];
+  month: string;
+  start: string;
+  end: string;
+  pause: boolean;
+  pauseStart: string;
+  pauseEnd: string;
+  fieldsChanged: boolean;
+};
+export type HoursCache = Map<string, HoursDraft>;
+
 type Props = {
   work: SalonWorkspace;
+  cache?: HoursCache;
   save: (revision: number, ranges: Hours[]) => Promise<number>;
   reload: () => Promise<SalonWorkspace>;
 };
-export default function SalonHours({ work, save, reload }: Props) {
-  const [base, setBase] = useState({ revision: work.scheduleRevision, ranges: work.ranges });
-  const [draft, setDraft] = useState(work.ranges);
-  const [days, setDays] = useState<Date[]>([]);
-  const [month, setMonth] = useState(calendarDate(parisDate()));
-  const [start, setStart] = useState('09:00'),
-    [end, setEnd] = useState('18:00');
-  const [pause, setPause] = useState(false),
-    [pauseStart, setPauseStart] = useState('12:00'),
-    [pauseEnd, setPauseEnd] = useState('13:00');
+export default function SalonHours({ work, save, reload, cache }: Props) {
+  const restored = cache?.get(work.locationId);
+  const [base, setBase] = useState(
+    restored?.base ?? { revision: work.scheduleRevision, ranges: work.ranges },
+  );
+  const [draft, setDraft] = useState(restored?.ranges ?? work.ranges);
+  const [days, setDays] = useState<Date[]>(() => restored?.dates.map(calendarDate) ?? []);
+  const [month, setMonth] = useState(calendarDate(restored?.month ?? parisDate()));
+  const [start, setStart] = useState(restored?.start ?? '09:00');
+  const [end, setEnd] = useState(restored?.end ?? '18:00');
+  const [pause, setPause] = useState(restored?.pause ?? false);
+  const [pauseStart, setPauseStart] = useState(restored?.pauseStart ?? '12:00');
+  const [pauseEnd, setPauseEnd] = useState(restored?.pauseEnd ?? '13:00');
+  const [fieldsChanged, setFieldsChanged] = useState(restored?.fieldsChanged ?? false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
@@ -37,6 +56,50 @@ export default function SalonHours({ work, save, reload }: Props) {
   const dates = days.map(dateKey);
   const changed = JSON.stringify(orderedHours(base.ranges)) !== JSON.stringify(orderedHours(draft));
   const stale = work.scheduleRevision > base.revision;
+  const unapplied = fieldsChanged || days.length > 0;
+  useEffect(() => {
+    if (!cache) return;
+    if (!changed && !unapplied) {
+      cache.delete(work.locationId);
+      return;
+    }
+    cache.set(work.locationId, {
+      base,
+      ranges: draft,
+      dates: days.map(dateKey),
+      month: dateKey(month),
+      start,
+      end,
+      pause,
+      pauseStart,
+      pauseEnd,
+      fieldsChanged,
+    });
+  }, [
+    cache,
+    work.locationId,
+    changed,
+    unapplied,
+    base,
+    draft,
+    days,
+    month,
+    start,
+    end,
+    pause,
+    pauseStart,
+    pauseEnd,
+    fieldsChanged,
+  ]);
+  function finishGroup() {
+    setDays([]);
+    setFieldsChanged(false);
+    setStart('09:00');
+    setEnd('18:00');
+    setPause(false);
+    setPauseStart('12:00');
+    setPauseEnd('13:00');
+  }
   function update(next: Hours[]) {
     setDraft(orderedHours(next));
     setMessage('');
@@ -67,7 +130,7 @@ export default function SalonHours({ work, save, reload }: Props) {
       return;
     }
     update(next);
-    setDays([]);
+    finishGroup();
   }
   function edit(group: string[]) {
     const windows = orderedHours(draft.filter((r) => r.date === group[0]));
@@ -87,6 +150,7 @@ export default function SalonHours({ work, save, reload }: Props) {
     setMessage('Modifiez puis appliquez les horaires aux dates sélectionnées.');
   }
   async function persist() {
+    if (unapplied || stale) return;
     setBusy(true);
     setError('');
     try {
@@ -105,7 +169,7 @@ export default function SalonHours({ work, save, reload }: Props) {
       const latest = await reload();
       setBase({ revision: latest.scheduleRevision, ranges: latest.ranges });
       update(latest.ranges);
-      setDays([]);
+      finishGroup();
     } catch (e) {
       setError(workflowError(e));
     } finally {
@@ -134,7 +198,10 @@ export default function SalonHours({ work, save, reload }: Props) {
           toDate={last}
           disabled={{ before: calendarDate(today), after: last }}
           selected={days}
-          onSelect={(value) => setDays(value ?? [])}
+          onSelect={(value) => {
+            setDays(value ?? []);
+            setMessage('');
+          }}
           className="salon-calendar"
           classNames={{
             head_row: '',
@@ -157,30 +224,81 @@ export default function SalonHours({ work, save, reload }: Props) {
         <div className="salon-pair">
           <label>
             Ouverture
-            <input type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+            <input
+              type="time"
+              value={start}
+              onChange={(e) => {
+                setStart(e.target.value);
+                setFieldsChanged(true);
+                setMessage('');
+              }}
+            />
           </label>
           <label>
             Fermeture
-            <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+            <input
+              type="time"
+              value={end}
+              onChange={(e) => {
+                setEnd(e.target.value);
+                setFieldsChanged(true);
+                setMessage('');
+              }}
+            />
           </label>
         </div>
         <label className="salon-check">
-          <input type="checkbox" checked={pause} onChange={(e) => setPause(e.target.checked)} /> Pause
-          déjeuner
+          <input
+            type="checkbox"
+            checked={pause}
+            onChange={(e) => {
+              setPause(e.target.checked);
+              setFieldsChanged(true);
+              setMessage('');
+            }}
+          />{' '}
+          Pause déjeuner
         </label>
         {pause && (
           <div className="salon-pair">
             <label>
               Début de pause
-              <input type="time" value={pauseStart} onChange={(e) => setPauseStart(e.target.value)} />
+              <input
+                type="time"
+                value={pauseStart}
+                onChange={(e) => {
+                  setPauseStart(e.target.value);
+                  setFieldsChanged(true);
+                  setMessage('');
+                }}
+              />
             </label>
             <label>
               Fin de pause
-              <input type="time" value={pauseEnd} onChange={(e) => setPauseEnd(e.target.value)} />
+              <input
+                type="time"
+                value={pauseEnd}
+                onChange={(e) => {
+                  setPauseEnd(e.target.value);
+                  setFieldsChanged(true);
+                  setMessage('');
+                }}
+              />
             </label>
           </div>
         )}
         <div className="salon-actions">
+          {unapplied && (
+            <button
+              onClick={() => {
+                finishGroup();
+                setMessage('');
+                setError('');
+              }}
+            >
+              Abandonner cette sélection
+            </button>
+          )}
           <button disabled={!dates.length} onClick={apply}>
             Appliquer les horaires
           </button>
@@ -188,7 +306,7 @@ export default function SalonHours({ work, save, reload }: Props) {
             disabled={!dates.length}
             onClick={() => {
               update(draft.filter((r) => !dates.includes(r.date)));
-              setDays([]);
+              finishGroup();
             }}
           >
             Fermer les dates sélectionnées
@@ -200,7 +318,9 @@ export default function SalonHours({ work, save, reload }: Props) {
             <strong>{g.label}</strong>
             <p>{g.dates.map(frenchDate).join(' · ')}</p>
             <div className="salon-actions">
-              <button onClick={() => edit(g.dates)}>Modifier</button>
+              <button disabled={unapplied} onClick={() => edit(g.dates)}>
+                Modifier
+              </button>
               <button onClick={() => update(draft.filter((r) => !g.dates.includes(r.date)))}>
                 Retirer ces horaires
               </button>
@@ -222,8 +342,12 @@ export default function SalonHours({ work, save, reload }: Props) {
       )}
       {error && <p role="alert">{error}</p>}
       <p role="status">
-        {message ||
-          (changed ? 'Modifications non enregistrées' : 'Horaires enregistrés · Version ' + base.revision)}
+        {unapplied
+          ? dates.length
+            ? 'Appliquez les horaires ou fermez les dates sélectionnées avant d’enregistrer.'
+            : 'Sélectionnez des dates pour appliquer ces horaires.'
+          : message ||
+            (changed ? 'Modifications non enregistrées' : 'Horaires enregistrés · Version ' + base.revision)}
       </p>
       <div className="salon-actions">
         <button disabled={busy} onClick={reset}>
@@ -231,7 +355,7 @@ export default function SalonHours({ work, save, reload }: Props) {
         </button>
         <button
           className="salon-primary"
-          disabled={busy || stale || (!changed && !work.legacyAvailability)}
+          disabled={busy || unapplied || stale || (!changed && !work.legacyAvailability)}
           onClick={persist}
         >
           {busy ? 'Patientez…' : 'Enregistrer les horaires'}

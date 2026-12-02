@@ -3,7 +3,7 @@ import { httpsCallable } from 'firebase/functions';
 import { functions } from '../../lib/firebase';
 import { respondToBooking } from '../../lib/marketplace/bookings';
 import {
-  type BookingDraft,
+  type BookingPayload,
   type Hours,
   type SalonWorkspace,
   type SalonAppointment,
@@ -35,7 +35,10 @@ export function useSalonWorkspace(locationId: string, allowed: boolean) {
       })
       .catch((reason) => {
         if (mounted.current) {
-          if (reason?.code === 'functions/permission-denied' || reason?.code === 'functions/unauthenticated') {
+          if (
+            reason?.code === 'functions/permission-denied' ||
+            reason?.code === 'functions/unauthenticated'
+          ) {
             setWork(null);
             setError('Votre accès aux réservations a changé.');
           } else {
@@ -86,17 +89,8 @@ export function useSalonWorkspace(locationId: string, allowed: boolean) {
       throw e;
     }
   }
-  async function submit(draft: BookingDraft, requestId: string) {
-    await createBooking({
-      locationId,
-      requestId,
-      clientName: draft.clientName.trim(),
-      date: draft.date,
-      time: draft.time,
-      serviceId: draft.serviceId,
-      ...(draft.clientPhone.trim() ? { clientPhone: draft.clientPhone.trim() } : {}),
-      ...(draft.assignedStaffId ? { assignedStaffId: draft.assignedStaffId } : {}),
-    });
+  async function submit(payload: BookingPayload, requestId: string) {
+    await createBooking({ locationId, requestId, ...payload });
     refreshAfter();
   }
   async function decide(b: SalonAppointment, decision: Decision) {

@@ -344,8 +344,8 @@
 }
 @media (max-width: 350px) {
   .salon-panel:has(.salon-calendar) {
-    padding-inline: 5px;
-    margin-inline: -12px;
+    padding-inline: 2px;
+    margin-inline: -15px;
   }
   .salon-calendar {
     max-width: 308px;
