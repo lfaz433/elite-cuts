@@ -127,7 +127,9 @@ export async function getSalonWorkspace(callerUid: string | null, value: unknown
     }
     const availability = available.data();
     const ranges = salonRanges(availability);
-    const services = readSalonServiceCatalog(location);
+    const services = readSalonServiceCatalog(location).map(service => ({
+      ...service, label: label(service.label, 'Prestation'),
+    }));
     const serviceLabels = new Map(services.map(service => [service.id, service.label]));
     const publicProfile = sanitizePublicProfile(scope.profileId, projection.data());
     return {

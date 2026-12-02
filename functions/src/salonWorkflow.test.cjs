@@ -268,3 +268,42 @@ test('cancels only exact-scoped owner requests and reopens only unoccupied start
   assert.equal(state.availability[locationId].availableSlots.includes(`${date}T09:45`), true);
   assert.equal(state.availability[locationId].availableSlots.includes(`${date}T10:15`), false);
 });
+
+test('projects safe French catalog labels while retaining the booking snapshot', async () => {
+  const api = workflow();
+  const { state, db } = fixture();
+  const email = { ...service, label: 'private@example.org' };
+  const control = { ...service, id: 'beard', label: 'Bar\u0000be' };
+  state.salonLocations[locationId].serviceCatalogDraft.services = [email, control];
+  await api.saveSalonSchedule('owner', save, db, now);
+  const { bookingId } = await api.createSalonManualBooking('owner', manual, db, now);
+  const { services, bookings } = await api.getSalonWorkspace('owner', context, db);
+  assert.deepEqual(services, [{ ...email, label: 'Prestation' }, { ...control, label: 'Barbe' }]);
+  assert.equal(bookings[0].serviceLabel, 'Prestation');
+  assert.equal(state.bookingRequests[bookingId].serviceLabel, email.label);
+});
+
+test('releases an unkeyed legacy interval and retains the neighboring tracked booking', async () => {
+  const api = workflow();
+  const { db, state } = fixture();
+  const legacyStart = `${date}T09:30`;
+  const trackedStart = `${date}T10:00`;
+  const startMs = Date.parse(`${date}T08:30:00Z`);
+  const legacyInterval = { slot: legacyStart, startMs, endMs: startMs + 30 * 60_000 };
+  state.availability[locationId] = { reservedSlots: [legacyStart], reservedIntervals: [legacyInterval] };
+  state.bookingRequests.legacy = {
+    ownerType: 'salon', ownerId: locationId, locationId, brandId: 'brand-a', profileId: 'salon__salon-a',
+    date, time: '09:30', status: 'confirmed',
+  };
+  await api.saveSalonSchedule('owner', save, db, now);
+  const tracked = await api.createSalonManualBooking('owner', { ...manual, time: '10:00' }, db, now);
+  const availability = state.availability[locationId];
+  assert.equal(availability.availableSlots.includes(legacyStart), false);
+  assert.deepEqual(availability.reservedIntervals.map(interval => interval.bookingId), [undefined, tracked.bookingId]);
+  await api.manageSalonBooking('owner', { ...context, bookingId: 'legacy', decision: 'cancel' }, db, now);
+  const released = state.availability[locationId];
+  assert.deepEqual(released.reservedSlots, [trackedStart]);
+  assert.deepEqual(released.reservedIntervals.map(interval => interval.bookingId), [tracked.bookingId]);
+  assert.equal(released.availableSlots.includes(legacyStart), true);
+  assert.equal(released.availableSlots.includes(trackedStart), false);
+});
