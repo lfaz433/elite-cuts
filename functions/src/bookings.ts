@@ -1,11 +1,17 @@
 import * as admin from 'firebase-admin';
 import * as functions from 'firebase-functions';
 import { createHash } from 'node:crypto';
-import { europeFunctions } from './runtime';
+import { createEuropeFunctions, europeFunctions } from './runtime';
 import { normalizePublicSlug, AppointmentMode, FreelancerWorkplace } from './freelancers';
 import { isReferralEligibleCompletion } from './bookingStatus';
 import { processReferralBookingCompletion } from './referrals';
 import { freeSlot, intervalIsFree, minimumServiceDuration, storedIntervals, type ReservedInterval } from './freelancerAvailability';
+
+import {
+  releaseSalonInterval, reserveSalonInterval, salonAvailableStarts, salonDuration,
+  salonIntervalCanBeBooked, salonRanges,
+} from './salonAvailability';
+import { readSalonServiceCatalog } from './salonServices';
 
 export type MarketplaceBookingStatus =
   | 'pending_approval'
@@ -426,16 +432,19 @@ export async function saveSalonAvailability(
       throw new functions.https.HttpsError('permission-denied', 'Permission denied');
     }
     const existing = availabilitySnapshot.data() as RecordValue | undefined;
-    const reservedSlots = [...new Set(availabilitySlots(existing, 'reservedSlots'))].sort();
-    const reserved = new Set(reservedSlots);
-    availableSlots = configuredSlots.filter(slot => !reserved.has(slot));
+    if (salonRanges(existing) !== undefined) {
+      throw new functions.https.HttpsError('failed-precondition', 'Modifiez les horaires depuis le planning du salon.');
+    }
+    availableSlots = salonAvailableStarts(configuredSlots, existing);
     const now = admin.firestore.FieldValue.serverTimestamp();
     transaction.set(availabilityRef, {
+      ...existing,
       ownerId: locationId,
       ownerType: 'salon',
       configuredSlots,
       availableSlots,
-      reservedSlots,
+      reservedSlots: [...new Set(availabilitySlots(existing, 'reservedSlots'))].sort(),
+      scheduleRevision: (typeof existing?.scheduleRevision === 'number' ? existing.scheduleRevision : 0) + 1,
       updatedAt: now,
     });
     transaction.create(auditRef, {
@@ -794,6 +803,7 @@ export async function createMarketplaceBooking(
   callerUid: string | null,
   value: unknown,
   firestore: Firestore = admin.firestore(),
+  currentTime = new Date(),
 ): Promise<{ bookingId: string; status: 'confirmed' | 'pending_approval' }> {
   if (!callerUid) throw new functions.https.HttpsError('unauthenticated', 'Authentication is required');
   const input = parseMarketplaceBookingInput(value);
@@ -847,12 +857,20 @@ export async function createMarketplaceBooking(
       );
     }
     status = initialBookingStatus({ type: owner.type, bookingPolicy: ownerPolicy(ownerSnapshot.data()) });
-    transaction.update(
-      availabilityRef,
-      reserveAvailability(availabilitySnapshot.data() as RecordValue, slot),
-    );
-    const now = admin.firestore.FieldValue.serverTimestamp();
     const ownerData = ownerSnapshot.data() as RecordValue;
+    const service = readSalonServiceCatalog(ownerData).find(row => row.id === input.serviceId);
+    const publishedDuration = storedRecord(profile.serviceDurationMinutes)?.[input.serviceId];
+    const duration = publishedDuration ?? service?.durationMinutes;
+    if (!salonDuration(duration)) {
+      throw new functions.https.HttpsError('failed-precondition', 'The selected salon service has no trusted duration');
+    }
+    const startMs = appointmentEpochMsInParis(input.date, input.time);
+    const availability = availabilitySnapshot.data() as RecordValue;
+    if (startMs <= currentTime.getTime() || !salonIntervalCanBeBooked(availability, slot, startMs, duration, false)) {
+      throw new functions.https.HttpsError('failed-precondition', 'This time is no longer available');
+    }
+    transaction.update(availabilityRef, reserveSalonInterval(availability, slot, startMs, duration, bookingRef.id));
+    const now = admin.firestore.FieldValue.serverTimestamp();
     transaction.create(bookingRef, {
       profileId: input.profileId,
       ownerId: owner.ownerId,
@@ -861,6 +879,8 @@ export async function createMarketplaceBooking(
       ...(owner.type === 'salon' ? { locationId: owner.ownerId } : {}),
       clientId: callerUid,
       serviceId: input.serviceId,
+      durationMinutes: duration,
+      source: 'marketplace',
       date: input.date,
       time: input.time,
       clientName: input.clientName,
@@ -1002,9 +1022,9 @@ export async function respondToMarketplaceBooking(
     const availability = availabilitySnapshot?.data() as RecordValue | undefined;
     const slot = `${booking.date}T${booking.time}`;
     if (availabilityRef && availabilitySnapshot?.exists) {
-      transaction.update(availabilityRef, releaseAvailability(
-        availability, slot, booking, freelancerProfileSnapshot?.data() as RecordValue | undefined,
-      ));
+      transaction.update(availabilityRef, booking.ownerType === 'salon'
+        ? releaseSalonInterval(availability, slot, bookingId)
+        : releaseAvailability(availability, slot, booking, freelancerProfileSnapshot?.data() as RecordValue | undefined));
     }
     transaction.create(auditRef, {
       action: nextStatus === 'confirmed' ? 'MARKETPLACE_BOOKING_ACCEPTED' : 'MARKETPLACE_BOOKING_DECLINED',
@@ -1065,9 +1085,9 @@ export async function cancelMarketplaceBooking(
     const now = admin.firestore.FieldValue.serverTimestamp();
     transaction.update(bookingRef, { status: 'cancelled', statusUpdatedAt: now, statusUpdatedBy: callerUid });
     if (availabilitySnapshot.exists) {
-      transaction.update(availabilityRef, releaseAvailability(
-        availability, slot, booking, freelancerProfileSnapshot?.data() as RecordValue | undefined,
-      ));
+      transaction.update(availabilityRef, booking.ownerType === 'salon'
+        ? releaseSalonInterval(availability, slot, bookingId)
+        : releaseAvailability(availability, slot, booking, freelancerProfileSnapshot?.data() as RecordValue | undefined));
     }
     transaction.create(auditRef, { action: 'CLIENT_BOOKING_CANCELLED', actorUid: callerUid, bookingId, createdAt: now });
   });
@@ -1169,7 +1189,7 @@ export const publicFreelancerBookingCallableOptions = {
   maxInstances: 2,
 };
 
-export const requestBookingFunction = europeFunctions
+export const requestBookingFunction = createEuropeFunctions()
   .runWith(publicFreelancerBookingCallableOptions).https.onCall((data, context) => {
     if (!context.auth?.uid) throw new functions.https.HttpsError('unauthenticated', 'Authentication is required');
     if (!context.app) throw new functions.https.HttpsError('failed-precondition', 'Firebase App Check is required');
@@ -1179,7 +1199,7 @@ export const requestBookingFunction = europeFunctions
     return createMarketplaceBooking(context.auth.uid, data);
   });
 
-export const requestPublicFreelancerBookingFunction = europeFunctions
+export const requestPublicFreelancerBookingFunction = createEuropeFunctions()
   .runWith(publicFreelancerBookingCallableOptions).https.onCall((data, context) => {
     if (!context.auth?.uid) throw new functions.https.HttpsError('unauthenticated', 'Authentication is required');
     if (!context.app) throw new functions.https.HttpsError('failed-precondition', 'Firebase App Check is required');
@@ -1196,13 +1216,13 @@ export const respondToBookingFunction = europeFunctions.https.onCall(async (data
 export const completeFreelancerBookingFunction = europeFunctions.https.onCall((data, context) => (
   completeFreelancerBooking(context.auth?.uid ?? null, data)
 ));
-export const getGuestFreelancerBookingFunction = europeFunctions.runWith({ enforceAppCheck: true, maxInstances: 2 }).https.onCall((data, context) => {
+export const getGuestFreelancerBookingFunction = createEuropeFunctions().runWith({ enforceAppCheck: true, maxInstances: 2 }).https.onCall((data, context) => {
   if (!context.auth?.uid) throw new functions.https.HttpsError('unauthenticated', 'Authentication is required');
   if (!context.app) throw new functions.https.HttpsError('failed-precondition', 'Firebase App Check is required');
   return getGuestFreelancerBooking(context.auth.uid, data);
 });
 
-export const cancelBookingFunction = europeFunctions.runWith(publicFreelancerBookingCallableOptions).https.onCall(async (data, context) => {
+export const cancelBookingFunction = createEuropeFunctions().runWith(publicFreelancerBookingCallableOptions).https.onCall(async (data, context) => {
   if (!context.auth?.uid) throw new functions.https.HttpsError('unauthenticated', 'Authentication is required');
   if (!context.app) throw new functions.https.HttpsError('failed-precondition', 'Firebase App Check is required');
   if (context.app.alreadyConsumed) {

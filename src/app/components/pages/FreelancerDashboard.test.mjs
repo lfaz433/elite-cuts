@@ -53,6 +53,59 @@ function load(relativePath, base = import.meta.dirname) {
 const routes = load('../freelancer/workspace/freelancerWorkspaceRoutes.ts');
 const helpers = load('../freelancer/workspace/freelancerWorkspacePresentation.ts');
 const records = load('../../lib/marketplace/freelancerRecords.ts');
+const validation = load('../freelancer/workspace/freelancerProfileValidation.ts');
+
+test('profile validation preserves optional hidden drafts and identifies exact publication fields', () => {
+  const profile = records.emptyFreelancerProfile('Ada');
+  assert.deepEqual(validation.validateFreelancerProfile(profile), {});
+  const errors = validation.validateFreelancerProfile({ ...profile, visible: true, workModes: { home: true, chair: true } });
+  for (const field of ['publicSlug', 'serviceSummary', 'serviceIds', 'availabilityByMode.home', 'availabilityByMode.chair', 'workplace.name', 'workplace.line1', 'workplace.postalCode', 'workplace.city']) assert.ok(errors[field], field);
+  assert.equal(errors.displayName, undefined);
+  assert.equal(errors.bio, undefined);
+  assert.equal(errors.profileImageUrl, undefined);
+});
+
+test('profile validation pinpoints prices, durations, workplace and overlapping availability', () => {
+  const profile = { ...records.emptyFreelancerProfile('Ada'), serviceIds: ['coupe'], servicePricesMinor: { coupe: 1000001 }, serviceDurationMinutes: { coupe: 5 }, workModes: { home: true, chair: true }, workplace: { name: 'Atelier', line1: ' ', postalCode: '75001', city: 'Paris' }, availabilityByMode: { home: ['2099-02-01T09:00'], chair: ['2099-02-01T09:00'] } };
+  const errors = validation.validateFreelancerProfile(profile);
+  assert.ok(errors['servicePricesMinor.coupe']); assert.ok(errors['serviceDurationMinutes.coupe']);
+  assert.ok(errors['workplace.line1']); assert.equal(errors['workplace.name'], undefined);
+  assert.ok(errors['availabilityByMode.home']); assert.ok(errors['availabilityByMode.chair']);
+  const corrected = { ...profile, servicePricesMinor: { coupe: 2000 }, serviceDurationMinutes: { coupe: 30 }, workplace: { ...profile.workplace, line1: '1 rue du Salon' }, availabilityByMode: { home: ['2099-02-01T09:00'], chair: ['2099-02-01T10:00'] } };
+  assert.deepEqual(validation.validateFreelancerProfile(corrected), {});
+  assert.deepEqual(validation.validateFreelancerProfile({ ...records.emptyFreelancerProfile('Ada'), workplace: { name: 'unfinished', line1: '', postalCode: '', city: '' } }), {});
+});
+
+test('profile validation catches invalid dates and the server slot limit per mode', () => {
+  const profile = records.emptyFreelancerProfile('Ada');
+  assert.ok(validation.validateFreelancerProfile({ ...profile, availabilityByMode: { home: ['2099-02-30T09:00'], chair: [] } })['availabilityByMode.home']);
+  const slots = Array.from({ length: 101 }, (_, i) => new Date(Date.UTC(2099, 0, 1, 0, i * 30)).toISOString().slice(0, 16));
+  assert.match(validation.validateFreelancerProfile({ ...profile, availabilityByMode: { home: slots, chair: [] } })['availabilityByMode.home'], /100/);
+});
+
+test('save failures distinguish backend outages from actionable field errors', () => {
+  const profile = records.emptyFreelancerProfile('Ada');
+  for (const code of ['functions/internal', 'functions/unavailable', 'functions/permission-denied', 'functions/unauthenticated']) {
+    const result = validation.profileSaveFailure({ code, message: 'displayName unavailable' }, profile);
+    assert.deepEqual(result.errors, {});
+    assert.doesNotMatch(result.message, /Corrigez|Vérifiez les services/);
+  }
+  assert.ok(validation.profileSaveFailure({ code: 'functions/already-exists' }, profile).errors.publicSlug);
+  const result = validation.profileSaveFailure({ code: 'functions/invalid-argument', message: 'workplace.postalCode is invalid' }, profile);
+  assert.deepEqual(Object.keys(result.errors), ['workplace.postalCode']);
+});
+
+test('invalid profile fields expose red styling and associated inline errors', () => {
+  const Profile = load('../freelancer/ProfileSettings.tsx').default;
+  const elements = nodes(render(Profile, { value: records.emptyFreelancerProfile(''), onChange() {}, errors: { displayName: 'Saisissez votre nom.', publicSlug: 'Lien invalide.' } }));
+  for (const key of ['displayName', 'publicSlug']) {
+    const field = elements.find(node => node.props?.id === `freelancer-${key}`);
+    assert.ok(field, key); assert.equal(field.props['aria-invalid'], true);
+    assert.equal(field.props['aria-describedby'], `freelancer-${key}-error`);
+    assert.match(field.props.className, /invalid.*border-red/);
+  }
+  assert.notEqual(elements.find(node => node.props?.id === 'freelancer-bio').props['aria-invalid'], true);
+});
 
 test('accepts the seven approved workspace routes only', () => {
   assert.equal(typeof routes.resolveFreelancerWorkspaceView, 'function');
@@ -160,7 +213,10 @@ test('profile fields expose matching accessible errors and preserve the WhatsApp
   const slug = nodes(tree).find(node => node.props?.name === 'publicSlug');
   assert.ok(slug);
   assert.equal(slug.props['aria-invalid'], true);
-  assert.equal(nodes(tree).find(node => node.props?.id === slug.props['aria-describedby']).props.children, 'Identifiant déjà utilisé.');
+  const errorComponent = nodes(tree).find(node => node.type?.name === 'ProfileFieldError' && node.props.field === 'publicSlug');
+  const error = errorComponent.type(errorComponent.props);
+  assert.equal(error.props.id, slug.props['aria-describedby']);
+  assert.equal(error.props.children, 'Identifiant déjà utilisé.');
   nodes(tree).find(node => node.props?.name === 'whatsapp').props.onChange({ currentTarget: { value: '+33612345678' } });
   assert.equal(changed.identity.socialLinks.whatsapp, '+33612345678');
 });
@@ -252,6 +308,46 @@ test('settings uses one save action after its configuration fields', () => {
   const fieldsIndex = children.findIndex(child => child?.type === 'fieldset');
   const actionIndex = children.findIndex(child => child?.type === 'div' && nodes(child).some(node => node.type === 'button' && node.props?.type === 'submit'));
   assert.ok(actionIndex > fieldsIndex);
+  assert.equal(tree.props.noValidate, true);
+});
+
+test('workplace and service errors decorate exactly the rejected inputs', () => {
+  const Travel = load('../freelancer/TravelSettings.tsx').default;
+  const Catalog = load('../freelancer/ServiceCatalog.tsx').default;
+  const profile = { ...records.emptyFreelancerProfile('Ada'), workModes: { home: true, chair: true }, serviceIds: ['cut'], servicePricesMinor: { cut: 9999999 }, serviceDurationMinutes: { cut: 30 } };
+  const errors = validation.validateFreelancerProfile(profile);
+  const travelNodes = nodes(render(Travel, { value: profile, onChange() {}, errors }));
+  assert.equal(travelNodes.find(n => n.props?.id === 'freelancer-workplace.postalCode').props['aria-invalid'], true);
+  assert.equal(travelNodes.find(n => n.props?.id === 'freelancer-radiusKm').props['aria-invalid'], false);
+  const catalogNodes = nodes(render(Catalog, { value: profile, onChange() {}, errors }));
+  assert.equal(catalogNodes.find(n => n.props?.id === 'freelancer-servicePricesMinor.cut').props['aria-invalid'], true);
+  assert.equal(catalogNodes.find(n => n.props?.id === 'freelancer-serviceDurationMinutes.cut').props['aria-invalid'], false);
+});
+
+test('availability highlights only missing date and times then clears errors after correction', () => {
+  const Travel = load('../freelancer/TravelSettings.tsx').default;
+  const props = { value: records.emptyFreelancerProfile('Ada'), onChange() {} };
+  let tree = render(Travel, props);
+  nodes(tree).find(n => n.props?.id === 'availability-date-home').props.onChange({ currentTarget: { value: '2099-02-01' } });
+  cursor = 0; tree = Travel(props);
+  nodes(tree).find(n => n.props?.['aria-label'] === 'Ajouter la plage à domicile').props.onClick();
+  cursor = 0; tree = Travel(props);
+  for (const key of ['start', 'end']) assert.equal(nodes(tree).find(n => n.props?.id === `availability-${key}-home`).props['aria-invalid'], true);
+  const date = nodes(tree).find(n => n.props?.id === 'availability-date-home');
+  assert.equal(date.props['aria-invalid'], false);
+  date.props.onChange({ currentTarget: { value: '2099-02-02' } });
+  cursor = 0; tree = Travel(props);
+  assert.equal(nodes(tree).some(n => n.props?.['aria-invalid'] === true), false);
+});
+
+test('error summary links services to their own tab and never blames fields for a server outage', () => {
+  const Settings = load('../freelancer/workspace/FreelancerSettingsView.tsx').default;
+  const props = { profile: records.emptyFreelancerProfile('Ada'), onChange() {}, onSave() {}, saving: false };
+  const tree = render(Settings, { ...props, errors: { 'servicePricesMinor.cut': 'Vérifiez le prix.' }, saveError: 'Corrigez les champs.' });
+  assert.ok(nodes(tree).some(n => n.props?.to === '/freelancer/services#freelancer-servicePricesMinor.cut'));
+  const outage = render(Settings, { ...props, errors: {}, saveError: 'Serveur indisponible.' });
+  const text = nodes(outage).flatMap(n => [n.props.children].flat(Infinity)).filter(v => typeof v === 'string').join(' ');
+  assert.match(text, /Serveur indisponible/); assert.doesNotMatch(text, /Corrigez les champs/);
 });
 
 test('marketing renders a QR for the published URL and immutable review statuses', () => {
@@ -351,7 +447,7 @@ test('a first visible draft stays unpublished and unavailable until its save suc
   const originalDocument = globalThis.document;
   const cleanups = [];
   try {
-    globalThis.window = { location: { origin: 'https://preview.example' }, setInterval: () => 1, clearInterval() {} };
+    globalThis.window = { location: { origin: 'https://preview.example' }, setInterval: () => 1, clearInterval() {}, requestAnimationFrame: callback => callback() };
     globalThis.document = { getElementById: () => null };
     firestoreApi = {
       collection: (...args) => args, doc: (...args) => args, query: (...args) => args, where: (...args) => args,
@@ -369,6 +465,13 @@ test('a first visible draft stays unpublished and unavailable until its save suc
     await flush();
     const rerender = view => { cursor = 0; return container.type({ ...container.props, view }); };
     const settings = tree => nodes(tree).find(node => node.type?.name === 'FreelancerSettingsView');
+    let invalidSaveCalls = 0;
+    callableHandlers.saveFreelancerProfile = async () => { invalidSaveCalls += 1; };
+    settings(rerender('settings')).props.onChange(records.emptyFreelancerProfile(''));
+    settings(rerender('settings')).props.onSave(); await flush();
+    assert.equal(invalidSaveCalls, 0, 'invalid input must not be sent to the backend');
+    assert.ok(settings(rerender('settings')).props.errors.displayName);
+    assert.equal(settings(rerender('settings')).props.profile.displayName, '');
     const draft = {
       ...records.emptyFreelancerProfile('Ada'), visible: true, identity: { publicSlug: 'ada-cuts', socialLinks: {} },
       serviceSummary: 'Coupe', serviceIds: ['cut'], servicePricesMinor: { cut: 2500 }, serviceDurationMinutes: { cut: 30 },

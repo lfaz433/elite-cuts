@@ -112,7 +112,7 @@ describe('marketplace booking lifecycle', () => {
     const state = {
       publicProfiles: {
         'salon__location-a': {
-          kind: 'salon', visible: true, approvalStatus: 'approved', serviceIds: ['cut'], homeVisit: false,
+          kind: 'salon', visible: true, approvalStatus: 'approved', serviceIds: ['cut'], homeVisit: false, serviceDurationMinutes: { cut: 30 },
         },
       },
       salonLocations: { 'location-a': { brandId: 'brand-a', bookingPolicy: 'automatic' } },
@@ -166,7 +166,7 @@ describe('marketplace booking lifecycle', () => {
     const state = {
       publicProfiles: {
         'salon__location-a': {
-          kind: 'salon', visible: true, approvalStatus: 'approved', serviceIds: ['cut'], homeVisit: false,
+          kind: 'salon', visible: true, approvalStatus: 'approved', serviceIds: ['cut'], homeVisit: false, serviceDurationMinutes: { cut: 30 },
         },
       },
       salonLocations: { 'location-a': { brandId: 'brand-a', bookingPolicy: 'automatic' } },
@@ -817,7 +817,7 @@ function salonBookingStore(bookingPolicy = 'automatic') {
   const state = {
     publicProfiles: {
       'salon__location-a': {
-        kind: 'salon', visible: true, approvalStatus: 'approved', serviceIds: ['cut'], homeVisit: false,
+        kind: 'salon', visible: true, approvalStatus: 'approved', serviceIds: ['cut'], homeVisit: false, serviceDurationMinutes: { cut: 30 },
       },
     },
     salonLocations: { 'location-a': { brandId: 'brand-a', bookingPolicy } },

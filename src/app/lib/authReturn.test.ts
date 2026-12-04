@@ -55,6 +55,34 @@ test('recovers a safe invitation destination after the login query is cleared', 
   assert.equal(postLoginDestination('', '/client', storage), '/client');
 });
 
+test('returns a freelancer to the requested workspace tab after signing in', () => {
+  assert.equal(
+    loginPathForProtectedRoute('/freelancer/overview'),
+    '/?login=true&returnTo=%2Ffreelancer%2Foverview',
+  );
+  const storage = new MemoryStorage();
+  captureInvitationReturn('?returnTo=%2Ffreelancer%2Fsettings', storage);
+  assert.equal(postLoginDestination('', '/client', storage), '/freelancer/settings');
+  assert.equal(postLoginDestination('', '/client', storage), '/client');
+  for (const view of ['calendar', 'bookings', 'services', 'marketing', 'analytics']) {
+    assert.equal(postLoginDestination(`?returnTo=%2Ffreelancer%2F${view}`, '/client'), `/freelancer/${view}`);
+  }
+});
+
+test('does not allow a freelancer prefix to bypass the return-path allowlist', () => {
+  for (const path of [
+    '//evil.example/freelancer/overview',
+    '/freelancer/../superadmin',
+    '/freelancer/%2e%2e/superadmin',
+    '/freelancer/unknown',
+    '/freelancer/overview/extra',
+    '/freelancer/overview?returnTo=https://evil.example',
+    '/freelancer\\evil.example',
+  ]) {
+    assert.equal(postLoginDestination(`?returnTo=${encodeURIComponent(path)}`, '/client'), '/client');
+  }
+});
+
 test('never persists an external login destination', () => {
   const storage = new MemoryStorage();
   captureInvitationReturn('?returnTo=https%3A%2F%2Fevil.example', storage);

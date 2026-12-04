@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Scissors, Trash2 } from 'lucide-react';
 import type { FreelancerProfileInput } from '../../lib/marketplace/freelancer';
+import { useLocation } from 'react-router';
+import { invalidFieldClass, profileFieldProps, type ProfileErrors } from './workspace/freelancerProfileValidation';
+import ProfileFieldError from './workspace/ProfileFieldError';
 import { SERVICE_DURATIONS } from './workspace/freelancerWorkspacePresentation';
 import {
   addFreelancerService,
@@ -12,13 +15,16 @@ import {
 interface Props {
   value: FreelancerProfileInput;
   onChange: (value: FreelancerProfileInput) => void;
+  errors?: ProfileErrors;
 }
 
 const SUGGESTED_SERVICES = ['Coupe classique', 'Dégradé', 'Barbe', 'Coupe et barbe'];
 
-export default function ServiceCatalog({ value, onChange }: Props) {
+export default function ServiceCatalog({ value, onChange, errors = {} }: Props) {
+  const { hash } = useLocation();
+  useEffect(() => { if (hash.startsWith('#freelancer-')) document.getElementById(decodeURIComponent(hash.slice(1)))?.focus(); }, [hash]);
   const [customService, setCustomService] = useState('');
-  const field = 'w-full rounded-xl border border-white/10 bg-black px-3 py-3 text-sm text-white outline-none focus:border-[#D4AF37]';
+  const field = 'w-full rounded-xl border border-white/10 bg-black px-3 py-3 text-sm text-white outline-none focus:border-[#D4AF37]' + invalidFieldClass;
   const change = (next: { serviceIds: string[]; servicePricesMinor: Record<string, number> } | null) => {
     if (next) onChange({ ...value, ...next, serviceDurationMinutes: Object.fromEntries(next.serviceIds.map(id => [id, value.serviceDurationMinutes?.[id] ?? 30])) });
   };
@@ -28,7 +34,8 @@ export default function ServiceCatalog({ value, onChange }: Props) {
   };
 
   return (
-    <section className="rounded-3xl border border-white/10 bg-[#111] p-6">
+    <section {...profileFieldProps(errors, 'serviceIds')} tabIndex={-1} className={"rounded-3xl border border-white/10 bg-[#111] p-6 scroll-mt-6" + invalidFieldClass}>
+      <ProfileFieldError errors={errors} field="serviceIds" />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-xs font-black uppercase tracking-[.18em] text-[#D4AF37]">Votre carte de services</p>
@@ -50,8 +57,8 @@ export default function ServiceCatalog({ value, onChange }: Props) {
         {value.serviceIds.map(serviceId => (
           <article key={serviceId} className="rounded-2xl border border-white/10 bg-black p-4">
             <div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#D4AF37]/10 text-[#D4AF37]"><Scissors className="h-4 w-4" /></span><h3 className="font-bold">{displayFreelancerService(serviceId)}</h3></div><button type="button" aria-label={`Supprimer ${displayFreelancerService(serviceId)}`} onClick={() => change(removeFreelancerService(value, serviceId))} className="rounded-lg p-2 text-white/40 transition hover:bg-red-500/10 hover:text-red-300"><Trash2 className="h-4 w-4" /></button></div>
-            <label className="mt-4 block text-xs font-bold uppercase tracking-wider text-white/40">Prix du service (€)<input className={`mt-2 ${field}`} type="number" min="0" max="10000" step="0.01" value={((value.servicePricesMinor[serviceId] ?? 0) / 100).toFixed(2)} onChange={event => change(setFreelancerServicePrice(value, serviceId, Math.max(0, Math.round(Number(event.currentTarget.value || 0) * 100))))} /></label>
-            <label className="mt-4 block text-xs font-bold uppercase tracking-wider text-white/40">Durée<select aria-label={`Durée de ${displayFreelancerService(serviceId)}`} className={`mt-2 ${field}`} value={value.serviceDurationMinutes?.[serviceId] ?? 30} onChange={event => onChange({ ...value, serviceDurationMinutes: { ...value.serviceDurationMinutes, [serviceId]: Number(event.currentTarget.value) } })}>{SERVICE_DURATIONS.map(minutes => <option key={minutes} value={minutes}>{minutes} min</option>)}</select></label>
+            <label className="mt-4 block text-xs font-bold uppercase tracking-wider text-white/40">Prix du service (€)<input {...profileFieldProps(errors, `servicePricesMinor.${serviceId}`)} className={`mt-2 ${field}`} type="number" min="0" max="10000" step="0.01" value={((value.servicePricesMinor[serviceId] ?? 0) / 100).toFixed(2)} onChange={event => change(setFreelancerServicePrice(value, serviceId, Math.max(0, Math.round(Number(event.currentTarget.value || 0) * 100))))} /><ProfileFieldError errors={errors} field={`servicePricesMinor.${serviceId}`} /></label>
+            <label className="mt-4 block text-xs font-bold uppercase tracking-wider text-white/40">Durée<select {...profileFieldProps(errors, `serviceDurationMinutes.${serviceId}`)} aria-label={`Durée de ${displayFreelancerService(serviceId)}`} className={`mt-2 ${field}`} value={value.serviceDurationMinutes?.[serviceId] ?? 30} onChange={event => onChange({ ...value, serviceDurationMinutes: { ...value.serviceDurationMinutes, [serviceId]: Number(event.currentTarget.value) } })}>{SERVICE_DURATIONS.map(minutes => <option key={minutes} value={minutes}>{minutes} min</option>)}</select><ProfileFieldError errors={errors} field={`serviceDurationMinutes.${serviceId}`} /></label>
           </article>
         ))}
       </div>

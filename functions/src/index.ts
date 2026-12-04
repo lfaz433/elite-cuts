@@ -72,6 +72,13 @@ if (admin.apps.length === 0) {
 }
 const db = admin.firestore();
 
+export {
+  getSalonWorkspaceFunction as getSalonWorkspace,
+  saveSalonScheduleFunction as saveSalonSchedule,
+  createSalonManualBookingFunction as createSalonManualBooking,
+  manageSalonBookingFunction as manageSalonBooking,
+} from './salonWorkflow';
+export { saveSalonServiceCatalogFunction as saveSalonServiceCatalog } from './salonServices';
 export { requireMembership } from './authz';
 export { assertTransition, BookingStatus, isBookingStatus } from './bookingStatus';
 export { verifyFirebaseIdToken } from './httpAuth';

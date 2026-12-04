@@ -26,7 +26,8 @@ import FreelancerAnalyticsView from '../freelancer/workspace/FreelancerAnalytics
 import FreelancerSettingsView from '../freelancer/workspace/FreelancerSettingsView';
 import { freelancerWorkspaceRedirect, resolveFreelancerWorkspaceView, type FreelancerWorkspaceView } from '../freelancer/workspace/freelancerWorkspaceRoutes';
 import { needsFreelancerOnboarding } from '../freelancer/workspace/freelancerOnboarding';
-import { publicFreelancerUrl, validateProfileIdentity, normalizeAvailabilitySlots, slugError, type IdentityErrors, type FreelancerInboxReview } from '../freelancer/workspace/freelancerWorkspacePresentation';
+import { publicFreelancerUrl, normalizeAvailabilitySlots, type FreelancerInboxReview } from '../freelancer/workspace/freelancerWorkspacePresentation';
+import { validateFreelancerProfile, profileSaveFailure, focusProfileError, type ProfileErrors } from '../freelancer/workspace/freelancerProfileValidation';
 import { ViewHeading, secondaryButton } from '../freelancer/workspace/WorkspaceUI';
 
 const listReviewsCall = httpsCallable<Record<string, never>, FreelancerInboxReview[]>(functions, 'listMyFreelancerReviews');
@@ -65,10 +66,11 @@ function FreelancerWorkspaceData({ uid, displayName, view, onLogout }: {
   const [addressError, setAddressError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [identityErrors, setIdentityErrors] = useState<IdentityErrors>({});
+  const [profileErrors, setProfileErrors] = useState<ProfileErrors>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [answerError, setAnswerError] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  const validationAttempted = useRef(false);
   const savingLock = useRef(false);
   const answerLock = useRef(false);
   const mounted = useRef(true);
@@ -122,16 +124,17 @@ function FreelancerWorkspaceData({ uid, displayName, view, onLogout }: {
   const changeDraft = (next: FreelancerProfileInput) => {
     setDraft(next);
     // Keep a server slug collision until the user edits that particular field.
-    setIdentityErrors(current => ({ ...validateProfileIdentity(next), ...(current.publicSlug?.includes('déjà utilisé') && next.identity.publicSlug === draft.identity.publicSlug ? { publicSlug: current.publicSlug } : {}) }));
+    setProfileErrors(current => ({ ...(validationAttempted.current ? validateFreelancerProfile(next) : {}), ...(current.publicSlug?.includes('déjà utilisé') && next.identity.publicSlug === draft.identity.publicSlug ? { publicSlug: current.publicSlug } : {}) }));
     setSaveError(null);
   };
   const save = async () => {
     if (savingLock.current) return;
-    const errors = validateProfileIdentity(draft);
-    setIdentityErrors(errors);
+    validationAttempted.current = true;
+    const errors = validateFreelancerProfile(draft);
+    setProfileErrors(errors);
     if (Object.keys(errors).length) {
-      setSaveError('Vérifiez les champs de votre identité publique.');
-      const field = Object.keys(errors)[0]; document.getElementById('freelancer-' + field)?.focus(); return;
+      setSaveError('Corrigez les champs indiqués ci-dessous.');
+      window.requestAnimationFrame(() => focusProfileError(errors)); return;
     }
     const availabilityByMode = {
       home: normalizeAvailabilitySlots(draft.availabilityByMode.home.join('\n')),
@@ -153,10 +156,10 @@ function FreelancerWorkspaceData({ uid, displayName, view, onLogout }: {
       toast.success('Votre profil et vos services ont été enregistrés.');
     } catch (error) {
       if (!mounted.current) return;
-      const failure = error as { code?: string; message?: string };
-      if (failure.code === 'functions/already-exists') setIdentityErrors({ publicSlug: 'Cet identifiant public est déjà utilisé. Choisissez-en un autre.' });
-      else if (failure.message?.includes('publicSlug')) setIdentityErrors({ publicSlug: slugError });
-      setSaveError(failure.code === 'functions/already-exists' ? 'Le lien public doit être unique.' : 'Impossible d’enregistrer. Vérifiez les services, créneaux et informations obligatoires.');
+      const failure = profileSaveFailure(error, draft);
+      setProfileErrors(failure.errors);
+      setSaveError(failure.message);
+      window.requestAnimationFrame(() => focusProfileError(failure.errors));
     } finally { savingLock.current = false; if (mounted.current) setSaving(false); }
   };
   const answer = async (id: string, decision: 'accept' | 'decline') => {
@@ -202,9 +205,9 @@ function FreelancerWorkspaceData({ uid, displayName, view, onLogout }: {
       : <FreelancerOverviewView profile={operationalProfile} bookings={bookings} addresses={bookingAddresses} now={now} />)}
     {view === 'calendar' && <FreelancerCalendarView profile={operationalProfile} bookings={bookings} addresses={bookingAddresses} now={now} />}
     {view === 'bookings' && <FreelancerBookingsView bookings={bookings} addresses={bookingAddresses} busyId={busyId} onAnswer={(id, decision) => void answer(id, decision)} onComplete={id => void complete(id)} />}
-    {view === 'services' && <><ViewHeading eyebrow="Votre carte" title="Services" description="Définissez vos prestations, leurs tarifs et le temps nécessaire à chaque rendez-vous." action={null} /><fieldset disabled={saving} className="min-w-0"><ServiceCatalog value={draft} onChange={changeDraft} /></fieldset></>}
+    {view === 'services' && <><ViewHeading eyebrow="Votre carte" title="Services" description="Définissez vos prestations, leurs tarifs et le temps nécessaire à chaque rendez-vous." action={null} /><fieldset disabled={saving} className="min-w-0"><ServiceCatalog value={draft} onChange={changeDraft} errors={profileErrors} /></fieldset></>}
     {view === 'marketing' && <FreelancerMarketingView profile={operationalProfile} publicUrl={publicUrl} portfolio={portfolio} reviews={reviews} reviewsLoading={reviewsLoading} reviewsError={reviewsError} onRetryReviews={() => setReviewRevision(value => value + 1)} onCreatePortfolio={async input => { await createPortfolioItem(input); await refreshPortfolio(); toast.success('Réalisation ajoutée pour modération.'); }} onDeletePortfolio={async id => { await deletePortfolioItem(id); await refreshPortfolio(); toast.success('Réalisation supprimée.'); }} />}
     {view === 'analytics' && <FreelancerAnalyticsView bookings={bookings} now={now} />}
-    {view === 'settings' && <><FreelancerSettingsView profile={draft} onChange={changeDraft} onSave={() => void save()} saving={saving} errors={identityErrors} saveError={saveError} /><details className="mt-6 rounded-2xl border border-white/10 p-5"><summary className="cursor-pointer text-sm text-white/60">Opportunités professionnelles dans votre ville</summary><div className="mt-5 [&_button]:!border [&_button]:!border-white/15 [&_button]:!bg-transparent [&_button]:!text-white/75"><JobBoard key={jobBoardLoadKey(operationalProfile.cityId, profileRevision)} cityId={operationalProfile.cityId} portfolioItems={portfolio} reloadToken={profileRevision} /></div></details></>}
+    {view === 'settings' && <><FreelancerSettingsView profile={draft} onChange={changeDraft} onSave={() => void save()} saving={saving} errors={profileErrors} saveError={saveError} /><details className="mt-6 rounded-2xl border border-white/10 p-5"><summary className="cursor-pointer text-sm text-white/60">Opportunités professionnelles dans votre ville</summary><div className="mt-5 [&_button]:!border [&_button]:!border-white/15 [&_button]:!bg-transparent [&_button]:!text-white/75"><JobBoard key={jobBoardLoadKey(operationalProfile.cityId, profileRevision)} cityId={operationalProfile.cityId} portfolioItems={portfolio} reloadToken={profileRevision} /></div></details></>}
   </FreelancerShell>;
 }
